@@ -1,0 +1,6 @@
+{
+  "name": "Zorbi — The Infinite Learning Canvas",
+  "description": "An interactive infinite learning canvas with an animated AI tutor that explains concepts, writes equations, draws diagrams, and helps students practice directly on the workspace.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
