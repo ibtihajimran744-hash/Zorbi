@@ -72,9 +72,12 @@ export function BoardSwitcher({
   };
 
   return (
-    <div ref={wrapperRef} className="fixed left-4 top-4 sm:left-6 sm:top-6 z-30 flex items-center gap-2">
+    <div
+      ref={wrapperRef}
+      className="fixed left-[max(0.875rem,env(safe-area-inset-left))] top-[max(0.875rem,env(safe-area-inset-top))] sm:left-6 sm:top-6 z-30 flex items-center gap-1.5 sm:gap-2"
+    >
       {/* Quiet Brand Wordmark */}
-      <span className="font-display text-[19px] font-bold tracking-tight text-slate-900 select-none pl-1">
+      <span className="font-display text-[17px] sm:text-[19px] font-bold tracking-tight text-slate-900 select-none pl-0.5 sm:pl-1">
         Zorbi
       </span>
 
@@ -89,7 +92,7 @@ export function BoardSwitcher({
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
           aria-label="Switch study board"
-          className="zorbi-glass flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium text-slate-700 hover:text-slate-900 transition-colors max-w-[175px] sm:max-w-[210px]"
+          className="zorbi-glass flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 text-[12.5px] sm:text-[13px] font-medium text-slate-700 hover:text-slate-900 transition-colors max-w-[132px] sm:max-w-[210px]"
         >
           <span className="truncate">{activeBoard?.name || 'Study Board'}</span>
           <ChevronDown
@@ -105,8 +108,8 @@ export function BoardSwitcher({
               initial={{ opacity: 0, y: -8, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.96 }}
-              transition={{ type: 'spring', stiffness: 380, damping: 28 }}
-              className="zorbi-glass-strong absolute left-0 top-11 w-[264px] origin-top-left rounded-2xl p-2"
+              transition={{ type: 'spring', stiffness: 320, damping: 28, mass: 0.78 }}
+              className="zorbi-glass-strong absolute left-0 top-11 w-[min(264px,calc(100vw-2rem))] origin-top-left rounded-2xl p-2"
             >
               <div className="px-2.5 py-1.5 text-[11px] font-medium text-slate-400 flex items-center justify-between">
                 <span>Your boards</span>
@@ -198,7 +201,13 @@ export function BoardSwitcher({
                             </div>
                           </button>
 
-                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                          <div
+                            className={`flex items-center gap-0.5 transition-opacity shrink-0 ${
+                              isActive
+                                ? 'opacity-100'
+                                : 'opacity-60 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100'
+                            }`}
+                          >
                             <button
                               type="button"
                               aria-label="Rename board"
@@ -207,7 +216,7 @@ export function BoardSwitcher({
                                 setEditingId(board.id);
                                 setDraftName(board.name);
                               }}
-                              className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-white hover:text-slate-700"
+                              className="flex h-7 w-7 sm:h-6 sm:w-6 items-center justify-center rounded-md text-slate-400 hover:bg-white hover:text-slate-700"
                             >
                               <Pencil className="h-3 w-3" />
                             </button>

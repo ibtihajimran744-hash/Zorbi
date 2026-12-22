@@ -49,11 +49,11 @@ export function CanvasToolsPopover({
     <AnimatePresence>
       {visible && (
         <motion.div
-          initial={{ opacity: 0, x: 18, scale: 0.95 }}
-          animate={{ opacity: 1, x: 0, scale: 1 }}
-          exit={{ opacity: 0, x: 14, scale: 0.96 }}
-          transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-          className="zorbi-glass-strong fixed right-4 top-20 sm:right-6 sm:top-24 z-30 w-[calc(100vw-32px)] max-w-[292px] rounded-2xl p-4"
+          initial={{ opacity: 0, y: -12, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -8, scale: 0.96 }}
+          transition={{ type: 'spring', stiffness: 310, damping: 28, mass: 0.8 }}
+          className="zorbi-glass-strong fixed left-4 right-4 top-[max(4.75rem,calc(env(safe-area-inset-top)+4rem))] sm:left-auto sm:right-6 sm:top-24 sm:w-[292px] z-30 rounded-2xl p-4"
         >
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-display text-[15px] font-semibold text-slate-900">

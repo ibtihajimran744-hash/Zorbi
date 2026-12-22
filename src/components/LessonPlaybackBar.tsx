@@ -53,19 +53,19 @@ export function LessonPlaybackBar({
           initial={{ opacity: 0, y: 24, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 20, scale: 0.96 }}
-          transition={{ type: 'spring', stiffness: 340, damping: 28 }}
-          className="fixed bottom-4 sm:bottom-6 left-1/2 z-30 -translate-x-1/2 w-[calc(100vw-24px)] max-w-[540px] flex flex-col items-center gap-2 pointer-events-none"
+          transition={{ type: 'spring', stiffness: 300, damping: 28, mass: 0.8 }}
+          className="fixed bottom-[max(0.875rem,env(safe-area-inset-bottom))] sm:bottom-6 left-1/2 z-30 -translate-x-1/2 w-[calc(100vw-20px)] max-w-[540px] flex flex-col items-center gap-2 pointer-events-none"
         >
           {/* Guided narration caption */}
           <AnimatePresence mode="wait">
             {narration && (
               <motion.div
                 key={`${playback.lessonId}-${playback.currentStepIndex}`}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.22 }}
-                className="zorbi-glass pointer-events-auto rounded-2xl px-4 py-2.5 text-center text-[13px] leading-snug text-slate-700 max-w-full"
+                initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                className="zorbi-glass pointer-events-auto rounded-2xl px-3.5 sm:px-4 py-2 sm:py-2.5 text-center text-[12.5px] sm:text-[13px] leading-snug text-slate-700 max-w-full"
               >
                 {narration}
               </motion.div>
@@ -73,7 +73,7 @@ export function LessonPlaybackBar({
           </AnimatePresence>
 
           {/* Compact playback pill */}
-          <div className="zorbi-glass-strong pointer-events-auto flex items-center gap-1 rounded-full px-2 py-1.5 shadow-lg">
+          <div className="zorbi-glass-strong pointer-events-auto flex items-center gap-0.5 sm:gap-1 rounded-full px-1.5 sm:px-2 py-1.5 shadow-lg max-w-full overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={onReplay}
@@ -153,9 +153,10 @@ export function LessonPlaybackBar({
               <button
                 type="button"
                 onClick={onShowAll}
-                className="rounded-full px-2.5 py-1 text-[11.5px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap"
+                className="rounded-full px-2 sm:px-2.5 py-1 text-[11px] sm:text-[11.5px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap"
               >
-                Show all
+                <span className="sm:hidden">All</span>
+                <span className="hidden sm:inline">Show all</span>
               </button>
             )}
 

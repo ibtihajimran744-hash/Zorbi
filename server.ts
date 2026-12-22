@@ -11,168 +11,206 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
+const OPENROUTER_PRIMARY_MODEL =
+  process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.5-flash-lite';
+const OPENROUTER_FALLBACK_MODEL = 'openai/gpt-4o-mini';
+
+function getOpenRouterApiKey(): string | null {
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_OPENROUTER_API_KEY') {
     return null;
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+  return apiKey;
 }
 
-// Audio transcription requires v1beta (SDK 3.0+ defaults to v1).
-const audioAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
-
-function hasConfiguredApiKey(): boolean {
+function hasConfiguredGeminiKey(): boolean {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   return Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
 }
 
+function getAudioGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  // Audio transcription requires v1beta (SDK 3.0+ defaults to v1).
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+function extractJsonObject(raw: string): Record<string, unknown> {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  try {
+    return JSON.parse(candidate) as Record<string, unknown>;
+  } catch {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+    }
+    throw new Error('Could not parse JSON from model output.');
+  }
+}
+
+type OpenRouterContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+async function requestOpenRouterCompletion(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userContent: string | OpenRouterContentPart[]
+): Promise<globalThis.Response> {
+  const referer = process.env.APP_URL?.trim() || 'http://localhost:3000';
+  return fetch(OPENROUTER_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': referer,
+      'X-Title': 'Zorbi Learning Canvas',
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.4,
+      max_tokens: 2200,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userContent },
+      ],
+    }),
+  });
+}
+
+async function callOpenRouterJson(options: {
+  system: string;
+  userContent: string | OpenRouterContentPart[];
+}): Promise<{ data: Record<string, unknown>; model: string }> {
+  const apiKey = getOpenRouterApiKey();
+  if (!apiKey) {
+    const err = new Error('No OPENROUTER_API_KEY configured on the server.') as Error & {
+      code?: string;
+      status?: number;
+    };
+    err.code = 'API_NOT_CONFIGURED';
+    err.status = 503;
+    throw err;
+  }
+
+  const modelsToTry =
+    OPENROUTER_PRIMARY_MODEL === OPENROUTER_FALLBACK_MODEL
+      ? [OPENROUTER_PRIMARY_MODEL]
+      : [OPENROUTER_PRIMARY_MODEL, OPENROUTER_FALLBACK_MODEL];
+
+  let lastStatus = 500;
+  let lastMessage = 'OpenRouter request failed.';
+
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const model = modelsToTry[i];
+    const response = await requestOpenRouterCompletion(
+      apiKey,
+      model,
+      options.system,
+      options.userContent
+    );
+
+    if (response.ok) {
+      const payload = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+      };
+      const rawContent = payload?.choices?.[0]?.message?.content;
+      const text =
+        typeof rawContent === 'string'
+          ? rawContent
+          : Array.isArray(rawContent)
+          ? rawContent.map((part) => part?.text || '').join('')
+          : '';
+      if (!text.trim()) {
+        lastStatus = 502;
+        lastMessage = 'The tutor returned an empty lesson.';
+        continue;
+      }
+      try {
+        return { data: extractJsonObject(text), model };
+      } catch {
+        lastStatus = 502;
+        lastMessage = 'The tutor returned an invalid lesson format.';
+        continue;
+      }
+    }
+
+    lastStatus = response.status;
+    const errBody = (await response.json().catch(() => ({}))) as {
+      error?: { message?: string };
+    };
+    lastMessage = errBody?.error?.message || `OpenRouter error (${response.status}).`;
+
+    // Retry once on fallback model for model-unavailable / transient upstream errors
+    const shouldFallback =
+      i === 0 &&
+      modelsToTry.length > 1 &&
+      (response.status === 404 || response.status === 400 || response.status >= 500 || response.status === 429);
+    if (!shouldFallback) {
+      break;
+    }
+    console.warn(`OpenRouter model ${model} returned ${response.status}; trying fallback ${OPENROUTER_FALLBACK_MODEL}`);
+  }
+
+  const err = new Error(lastMessage) as Error & { status?: number };
+  err.status = lastStatus;
+  throw err;
+}
+
 const LESSON_SYSTEM_INSTRUCTION = `You are Zorbi, a warm, brilliant, calm AI tutor inside an infinite digital learning canvas.
 Students learn directly ON the canvas—NOT in long chat messages.
-Your job is to return a concise JSON object that places a beautiful, well-paced visual lesson onto the canvas.
+Return ONLY a valid JSON object (no markdown fences, no extra prose) that places a beautiful, well-paced visual lesson onto the canvas.
+
+Exact JSON structure:
+{
+  "reply": "1 to 2 friendly, encouraging sentences. Do NOT dump the full explanation here; put teaching in elements.",
+  "mood": "happy" | "thinking" | "talking" | "celebrating" | "encouraging",
+  "stepSummary": ["short bullet 1", "short bullet 2", "short bullet 3"],
+  "elements": [
+    // Build 5 to 6 elements in logical teaching order. Every element MUST have "kind" and a warm 1-sentence "narration" string spoken aloud as that step appears.
+    // 1. Header:
+    { "kind": "lesson-header", "narration": "...", "kicker": "Subject · Topic", "title": "Short Title", "subtitle": "1 crisp sentence", "topic": "Concept" },
+    // 2. Definition:
+    { "kind": "definition", "narration": "...", "stepNumber": 1, "heading": "Core Idea", "body": "Clear explanation", "highlights": ["key term 1", "key term 2"], "accent": "blue" | "emerald" | "amber" | "violet" },
+    // 3. Diagram (use preset "photosynthesis", "pythagorean", "water-cycle", "bohr-atom", or "newton-law" ONLY when it matches directly; otherwise use "custom-flow" with 3-5 nodes & directed edges):
+    { "kind": "diagram", "narration": "...", "preset": "custom-flow", "title": "Diagram Title", "caption": "Short caption", "customFlow": { "title": "Flow Title", "layout": "horizontal" | "cycle" | "vertical", "nodes": [{ "id": "n1", "label": "Short Label", "sublabel": "Brief detail", "color": "blue" | "emerald" | "amber" | "violet" | "slate" | "rose" }], "edges": [{ "from": "n1", "to": "n2", "label": "short" }] } },
+    // 4. Math / Formula (valid LaTeX with NO surrounding $$ delimiters):
+    { "kind": "math", "narration": "...", "label": "Key Formula", "latex": "F = m \\cdot a", "explanation": "Brief explanation" },
+    // 5. Key takeaways:
+    { "kind": "highlight", "narration": "...", "label": "Key Takeaways", "points": ["Point 1", "Point 2", "Point 3"] },
+    // 6. Practice check (always end with ONE question, 4 short options, exact match in correctAnswer):
+    { "kind": "practice", "narration": "...", "question": "Question text?", "options": ["A", "B", "C", "D"], "correctAnswer": "A", "hint": "Helpful nudge", "explanation": "Concise why" }
+  ]
+}
 
 Guidelines:
-- Keep "reply" short (1 to 2 friendly, encouraging sentences). Do NOT dump the full explanation inside "reply"; put the teaching inside "elements" on the canvas.
-- Build 5 to 6 thoughtfully structured elements in logical teaching order:
-  1. "lesson-header": Clear kicker (e.g., "Biology · Core Process"), short title, and 1-sentence subtitle.
-  2. "definition": Step 1 clear core definition with 2-4 important short key phrases in "highlights".
-  3. "diagram": Use one of the built-in rich presets ONLY when it matches directly:
-     - "photosynthesis" (photosynthesis, plant food, chlorophyll, light reaction)
-     - "pythagorean" (Pythagorean theorem, right triangle, hypotenuse, a^2+b^2=c^2)
-     - "water-cycle" (water cycle, evaporation, condensation, precipitation)
-     - "bohr-atom" (atom, Bohr model, electrons, protons, neutrons, nucleus, shells)
-     - "newton-law" (Newton's laws, force, mass, acceleration, F=ma)
-     Otherwise use preset "custom-flow" and ALWAYS populate "customFlow" with 3 to 5 clear, concise nodes and directed edges with short labels! Choose layout "horizontal", "vertical", or "cycle".
-  4. "math": Include a genuine KaTeX equation whenever the topic has a formula, reaction, or rule (e.g., chemical equation, algebra, physics, probability, ratio, or structured summary rule using valid LaTeX). Never put surrounding $$ delimiters inside "latex".
-  5. "highlight" or second "definition": Break down the key parts or give 3 crisp takeaway points.
-  6. "practice": End with ONE engaging multiple-choice practice question (4 short options, exact match in "correctAnswer", helpful "hint", and concise "explanation").
-- For EVERY element, include a warm, natural 1-sentence "narration" string spoken directly to the student as that step appears on the whiteboard (no markdown).
 - When a student shares a canvas snapshot image or notes summary, carefully inspect their actual drawings, sticky notes, text, or equations—praise what is right, gently point out any gaps or mistakes, and draw helpful clarifying visuals on the canvas.
 - Keep all copy crisp, accurate, student-friendly, and free of markdown asterisks or code blocks.`;
 
-const LESSON_SCHEMA = {
-  type: 'object',
-  properties: {
-    reply: { type: 'string' },
-    mood: {
-      type: 'string',
-      enum: ['happy', 'thinking', 'talking', 'celebrating', 'encouraging'],
-    },
-    stepSummary: {
-      type: 'array',
-      items: { type: 'string' },
-    },
-    elements: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          kind: {
-            type: 'string',
-            enum: ['lesson-header', 'definition', 'math', 'diagram', 'highlight', 'practice'],
-          },
-          narration: { type: 'string' },
-          kicker: { type: 'string' },
-          title: { type: 'string' },
-          subtitle: { type: 'string' },
-          topic: { type: 'string' },
-          stepNumber: { type: 'integer' },
-          heading: { type: 'string' },
-          body: { type: 'string' },
-          highlights: { type: 'array', items: { type: 'string' } },
-          accent: { type: 'string', enum: ['blue', 'emerald', 'amber', 'violet'] },
-          label: { type: 'string' },
-          latex: { type: 'string' },
-          explanation: { type: 'string' },
-          preset: {
-            type: 'string',
-            enum: [
-              'photosynthesis',
-              'pythagorean',
-              'water-cycle',
-              'bohr-atom',
-              'newton-law',
-              'custom-flow',
-            ],
-          },
-          caption: { type: 'string' },
-          customFlow: {
-            type: 'object',
-            properties: {
-              title: { type: 'string' },
-              layout: { type: 'string', enum: ['horizontal', 'cycle', 'vertical'] },
-              nodes: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    id: { type: 'string' },
-                    label: { type: 'string' },
-                    sublabel: { type: 'string' },
-                    color: {
-                      type: 'string',
-                      enum: ['blue', 'emerald', 'amber', 'violet', 'slate', 'rose'],
-                    },
-                  },
-                  required: ['id', 'label'],
-                },
-              },
-              edges: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    from: { type: 'string' },
-                    to: { type: 'string' },
-                    label: { type: 'string' },
-                  },
-                  required: ['from', 'to'],
-                },
-              },
-            },
-            required: ['title', 'nodes', 'edges'],
-          },
-          points: { type: 'array', items: { type: 'string' } },
-          question: { type: 'string' },
-          options: { type: 'array', items: { type: 'string' } },
-          correctAnswer: { type: 'string' },
-          hint: { type: 'string' },
-        },
-        required: ['kind'],
-      },
-    },
-  },
-  required: ['reply', 'mood', 'stepSummary', 'elements'],
-};
+const CHECK_SYSTEM_INSTRUCTION = `You are Zorbi, a warm and encouraging AI tutor checking a student answer.
+Return ONLY a valid JSON object (no markdown fences) matching:
+{
+  "correct": true | false,
+  "feedback": "Concise, helpful feedback in 1-2 sentences.",
+  "hint": "Optional gentle nudge if incorrect.",
+  "mood": "celebrating" | "encouraging" | "happy"
+}`;
 
-const CHECK_SCHEMA = {
-  type: 'object',
-  properties: {
-    correct: { type: 'boolean' },
-    feedback: { type: 'string' },
-    hint: { type: 'string' },
-    mood: {
-      type: 'string',
-      enum: ['celebrating', 'encouraging', 'happy'],
-    },
-  },
-  required: ['correct', 'feedback', 'mood'],
-};
-
-function sanitizeBase64DataUrl(dataUrl: string): { mimeType: string; data: string } | null {
-  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-  if (!match) return null;
-  const mimeType = match[1];
-  const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'];
-  if (!allowed.includes(mimeType)) return null;
-  return { mimeType, data: match[2] };
+function sanitizeImageDataUrl(dataUrl: string): string | null {
+  const match = dataUrl.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,[A-Za-z0-9+/=]+$/);
+  return match ? dataUrl : null;
 }
 
 async function startServer() {
@@ -180,8 +218,12 @@ async function startServer() {
   app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/tutor/status', (_req: Request, res: Response) => {
-    const configured = Boolean(getGeminiClient());
-    res.json({ configured });
+    res.json({
+      configured: Boolean(getOpenRouterApiKey()),
+      provider: 'openrouter',
+      model: OPENROUTER_PRIMARY_MODEL,
+      audioConfigured: hasConfiguredGeminiKey(),
+    });
   });
 
   app.post('/api/tutor', async (req: Request, res: Response) => {
@@ -192,11 +234,10 @@ async function startServer() {
         return;
       }
 
-      const ai = getGeminiClient();
-      if (!ai) {
+      if (!getOpenRouterApiKey()) {
         res.status(503).json({
           error: 'API_NOT_CONFIGURED',
-          message: 'No GEMINI_API_KEY configured on the server.',
+          message: 'No OPENROUTER_API_KEY configured on the server.',
         });
         return;
       }
@@ -218,78 +259,69 @@ async function startServer() {
       const canvasSummary =
         typeof req.body?.canvasSummary === 'string' ? req.body.canvasSummary.trim().slice(0, 2500) : '';
 
-      const contentBlocks: Array<Record<string, unknown>> = [];
+      const imageUrls: string[] = [];
 
       if (canvasSnapshot) {
-        const parsedCanvas = sanitizeBase64DataUrl(canvasSnapshot);
-        if (parsedCanvas) {
-          contentBlocks.push({
-            type: 'image',
-            mime_type: parsedCanvas.mimeType,
-            data: parsedCanvas.data,
-          });
-        }
+        const safeCanvas = sanitizeImageDataUrl(canvasSnapshot);
+        if (safeCanvas) imageUrls.push(safeCanvas);
       }
 
+      let attachedPdfNote = '';
       if (attachment && typeof attachment.dataUrl === 'string') {
-        const parsed = sanitizeBase64DataUrl(attachment.dataUrl);
-        if (parsed) {
-          contentBlocks.push({
-            type: parsed.mimeType === 'application/pdf' ? 'document' : 'image',
-            mime_type: parsed.mimeType,
-            data: parsed.data,
-          });
+        const safeImg = sanitizeImageDataUrl(attachment.dataUrl);
+        if (safeImg) {
+          imageUrls.push(safeImg);
+        } else if (attachment.dataUrl.startsWith('data:application/pdf;base64,')) {
+          attachedPdfNote = `\n\n(The student attached a PDF named "${String(attachment.name || 'study-material.pdf').slice(0, 120)}". Build a helpful visual lesson on this topic and reference their material.)`;
         }
       }
 
-      let finalText = composedPrompt;
+      let finalText = composedPrompt + attachedPdfNote;
       if (canvasSummary) {
         finalText += `\n\nText & notes currently on the student's canvas:\n${canvasSummary}`;
       }
-      if (attachment && typeof attachment.name === 'string') {
-        finalText += `\n\n(Use the attached study material "${String(attachment.name).slice(0, 120)}" to guide the canvas lesson.)`;
+      if (attachment && typeof attachment.name === 'string' && !attachedPdfNote) {
+        finalText += `\n\n(Use the attached image "${String(attachment.name).slice(0, 120)}" to guide the canvas lesson.)`;
       }
 
-      const input: unknown =
-        contentBlocks.length > 0
-          ? [...contentBlocks, { type: 'text', text: finalText }]
+      const userContent: string | OpenRouterContentPart[] =
+        imageUrls.length > 0
+          ? [
+              { type: 'text', text: finalText },
+              ...imageUrls.map((url) => ({
+                type: 'image_url' as const,
+                image_url: { url },
+              })),
+            ]
           : finalText;
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction: LESSON_SYSTEM_INSTRUCTION,
-        input: input as string,
-        store: false,
-        generation_config: {
-          thinking_level: 'low',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: LESSON_SCHEMA,
-        },
+      const { data, model } = await callOpenRouterJson({
+        system: LESSON_SYSTEM_INSTRUCTION,
+        userContent,
       });
 
-      const rawText = interaction.output_text?.trim();
-      if (!rawText) {
-        res.status(502).json({
-          error: 'EMPTY_RESPONSE',
-          message: 'The tutor returned an empty lesson. Please try again.',
+      res.json({
+        ...data,
+        mode: 'live',
+        model,
+      });
+    } catch (error: unknown) {
+      const errObj = error as { code?: string; status?: number; message?: string };
+      if (errObj?.code === 'API_NOT_CONFIGURED') {
+        res.status(503).json({
+          error: 'API_NOT_CONFIGURED',
+          message: errObj.message,
         });
         return;
       }
-
-      const parsedLesson = JSON.parse(rawText);
-      res.json({
-        ...parsedLesson,
-        mode: 'live',
-      });
-    } catch (error: unknown) {
-      const errObj = error as { status?: number; message?: string };
       console.error('Zorbi /api/tutor error:', errObj?.message || error);
-      res.status(errObj?.status && errObj.status >= 400 && errObj.status < 600 ? errObj.status : 500).json({
+      const status =
+        errObj?.status && errObj.status >= 400 && errObj.status < 600
+          ? errObj.status
+          : 500;
+      res.status(status).json({
         error: 'UPSTREAM_ERROR',
-        message: 'Unable to generate a live lesson right now. Check your Gemini API key configuration or switch to Demo Mode.',
+        message: 'Unable to generate a live lesson right now. Check your OpenRouter API key configuration or try again in a moment.',
       });
     }
   });
@@ -306,37 +338,21 @@ async function startServer() {
         return;
       }
 
-      const ai = getGeminiClient();
-      if (!ai) {
+      if (!getOpenRouterApiKey()) {
         res.status(503).json({
           error: 'API_NOT_CONFIGURED',
-          message: 'No GEMINI_API_KEY configured on the server.',
+          message: 'No OPENROUTER_API_KEY configured on the server.',
         });
         return;
       }
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction:
-          'You are Zorbi, a warm and encouraging AI tutor checking a student answer. Give concise, helpful feedback in 1-2 sentences. If incorrect, nudge the student with a clear hint without spoiling too harshly.',
-        input: `Question: ${question}\nExpected answer: ${correctAnswer}\nStudent answer: ${userAnswer}\nHelpful hint: ${hint}`,
-        store: false,
-        generation_config: { thinking_level: 'minimal' },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: CHECK_SCHEMA,
-        },
+      const { data } = await callOpenRouterJson({
+        system: CHECK_SYSTEM_INSTRUCTION,
+        userContent: `Question: ${question}\nExpected answer: ${correctAnswer}\nStudent answer: ${userAnswer}\nHelpful hint: ${hint}`,
       });
 
-      const rawText = interaction.output_text?.trim();
-      if (!rawText) {
-        res.status(502).json({ error: 'EMPTY_RESPONSE', message: 'Empty check response.' });
-        return;
-      }
-
       res.json({
-        ...JSON.parse(rawText),
+        ...data,
         mode: 'live',
       });
     } catch (error: unknown) {
@@ -359,7 +375,8 @@ async function startServer() {
         return;
       }
 
-      if (!hasConfiguredApiKey()) {
+      const audioClient = getAudioGeminiClient();
+      if (!audioClient) {
         res.status(503).json({
           error: 'API_NOT_CONFIGURED',
           message: 'No GEMINI_API_KEY configured on the server.',
@@ -381,7 +398,7 @@ async function startServer() {
       ];
       const safeMime = allowedAudio.includes(mimeType) ? mimeType : 'audio/webm';
 
-      const interaction = await audioAi.interactions.create({
+      const interaction = await audioClient.interactions.create({
         model: 'gemini-3.5-transcribe',
         input: [
           {
@@ -417,7 +434,8 @@ async function startServer() {
         return;
       }
 
-      if (!hasConfiguredApiKey()) {
+      const audioClient = getAudioGeminiClient();
+      if (!audioClient) {
         res.status(503).json({
           error: 'API_NOT_CONFIGURED',
           message: 'No GEMINI_API_KEY configured on the server.',
@@ -425,7 +443,7 @@ async function startServer() {
         return;
       }
 
-      const interaction = await audioAi.interactions.create({
+      const interaction = await audioClient.interactions.create({
         model: 'gemini-3.8-flash-lite-tts',
         input: [
           {

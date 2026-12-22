@@ -82,6 +82,7 @@ export default function App() {
   const [mood, setMood] = useState<MascotMood>('idle');
   const [tutorLoading, setTutorLoading] = useState(false);
   const [apiConfigured, setApiConfigured] = useState<boolean | null>(null);
+  const [audioConfigured, setAudioConfigured] = useState<boolean>(false);
   const [attachment, setAttachment] = useState<StudyAttachment | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -202,7 +203,7 @@ export default function App() {
         return;
       }
 
-      if (apiConfigured === false) {
+      if (!audioConfigured) {
         speakWithBrowser();
         return;
       }
@@ -258,7 +259,7 @@ export default function App() {
         speakWithBrowser();
       }
     },
-    [apiConfigured, stopSpeaking]
+    [audioConfigured, stopSpeaking]
   );
 
   // Sync active board edits into boards list & persist to localStorage (debounced for silky 60fps pan/zoom)
@@ -284,16 +285,22 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [items, messages, gridStyle, camera, activeBoardId]);
 
-  // Check whether live Gemini API key is configured on the server
+  // Check whether live OpenRouter AI (and optional neural audio) are configured on the server
   useEffect(() => {
     let active = true;
     fetch('/api/tutor/status')
       .then((res) => res.json())
       .then((data) => {
-        if (active) setApiConfigured(Boolean(data?.configured));
+        if (active) {
+          setApiConfigured(Boolean(data?.configured));
+          setAudioConfigured(Boolean(data?.audioConfigured));
+        }
       })
       .catch(() => {
-        if (active) setApiConfigured(false);
+        if (active) {
+          setApiConfigured(false);
+          setAudioConfigured(false);
+        }
       });
     return () => {
       active = false;
@@ -421,10 +428,11 @@ export default function App() {
         window.innerHeight,
         isTutorVisible
       );
-      // Keep zoom comfortable so steps feel crisp and readable
+      // Keep zoom comfortable so steps feel crisp and readable on desktop and mobile
+      const minStepZoom = window.innerWidth < 640 ? 0.38 : 0.68;
       animateCameraTo({
         ...cam,
-        zoom: Math.min(0.98, Math.max(0.68, cam.zoom)),
+        zoom: Math.min(0.98, Math.max(minStepZoom, cam.zoom)),
       });
     },
     [animateCameraTo]
@@ -1095,8 +1103,8 @@ export default function App() {
         stopSpeaking();
       } else {
         showToast(
-          apiConfigured
-            ? 'Read Aloud enabled (Gemini voice).'
+          audioConfigured
+            ? 'Read Aloud enabled (live voice).'
             : 'Read Aloud enabled (browser voice).'
         );
       }
@@ -1189,10 +1197,12 @@ export default function App() {
               exit={{ opacity: 0, scale: 0.65, x: 24 }}
               whileHover={{ scale: 1.07 }}
               whileTap={{ scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-              className="group fixed bottom-5 left-5 sm:bottom-6 sm:left-7 z-20 flex items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 rounded-full"
+              transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+              className={`group fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] sm:bottom-6 sm:left-7 z-20 flex items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 rounded-full ${
+                drawToolbarOpen || playback ? 'hidden sm:flex' : 'flex'
+              }`}
             >
-              <ZorbiMascot size={54} mood={mood} float={true} trackCursor={true} />
+              <ZorbiMascot size={50} mood={mood} float={true} trackCursor={true} />
               <span className="hidden sm:inline-block zorbi-glass rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-slate-700 opacity-0 -translate-x-2 transition-all duration-200 group-hover:opacity-100 group-hover:translate-x-0 whitespace-nowrap">
                 Ask Zorbi to teach
               </span>
@@ -1202,9 +1212,9 @@ export default function App() {
 
         {/* Whisper-quiet Zoom Controls */}
         <div
-          className={`fixed bottom-4 z-20 flex items-center transition-all duration-300 ${
+          className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-6 z-20 items-center transition-all duration-300 ${
             tutorOpen ? 'left-4 sm:left-7' : 'right-4 sm:right-6'
-          } ${drawToolbarOpen || playback ? 'hidden lg:flex' : 'flex'}`}
+          } ${drawToolbarOpen || playback ? 'hidden lg:flex' : tutorOpen ? 'hidden sm:flex' : 'flex'}`}
         >
           <div className="zorbi-glass flex items-center gap-0.5 rounded-full p-1">
             <button
@@ -1321,6 +1331,7 @@ export default function App() {
           mood={mood}
           isLoading={tutorLoading}
           apiConfigured={apiConfigured}
+          audioConfigured={audioConfigured}
           messages={messages}
           onSend={(p, opts) => void handleSendToTutor(p, opts)}
           onReviewCanvas={() => void handleReviewCanvas()}

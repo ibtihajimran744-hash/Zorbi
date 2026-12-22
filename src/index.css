@@ -27,12 +27,24 @@
     -moz-osx-font-smoothing: grayscale;
     touch-action: none;
     overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
   }
 
   button,
   [role="button"] {
     cursor: pointer;
+    touch-action: manipulation;
   }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .font-display {

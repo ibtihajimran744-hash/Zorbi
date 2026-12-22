@@ -258,21 +258,26 @@ export function computeFocusCamera(
   viewportHeight: number,
   tutorOpen: boolean
 ): Camera {
-  const rightReserve = tutorOpen && viewportWidth >= 1024 ? 380 : 48;
-  const paddingX = 64;
-  const paddingY = 88;
-  const availableW = Math.max(280, viewportWidth - rightReserve - paddingX * 2);
-  const availableH = Math.max(260, viewportHeight - paddingY * 2);
+  const isMobile = viewportWidth < 640;
+  const rightReserve = tutorOpen && viewportWidth >= 1024 ? 380 : isMobile ? 16 : 48;
+  const bottomReserve = tutorOpen && isMobile ? Math.round(viewportHeight * 0.56) : isMobile ? 64 : 36;
+  const paddingX = isMobile ? 20 : 64;
+  const paddingY = isMobile ? 76 : 88;
+  const availableW = Math.max(240, viewportWidth - rightReserve - paddingX * 2);
+  const availableH = Math.max(180, viewportHeight - bottomReserve - paddingY);
 
   const zoomX = availableW / bounds.width;
   const zoomY = availableH / bounds.height;
-  const zoom = Math.min(1.02, Math.max(0.45, Math.min(zoomX, zoomY)));
+  const minZoom = isMobile ? 0.35 : 0.45;
+  const zoom = Math.min(1.02, Math.max(minZoom, Math.min(zoomX, zoomY)));
 
   const centerWorldX = bounds.x + bounds.width / 2;
   const centerWorldY = bounds.y + bounds.height / 2;
 
-  const usableCenterScreenX = (viewportWidth - rightReserve) / 2;
-  const usableCenterScreenY = (viewportHeight - 36) / 2;
+  const usableCenterScreenX = (viewportWidth - (tutorOpen && viewportWidth >= 1024 ? rightReserve : 0)) / 2;
+  const usableCenterScreenY = isMobile
+    ? 68 + (viewportHeight - bottomReserve - 68) / 2
+    : (viewportHeight - 36) / 2;
 
   return {
     x: usableCenterScreenX - centerWorldX * zoom,

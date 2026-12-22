@@ -68,7 +68,7 @@ export function FloatingActionMenu({
   return (
     <div
       ref={wrapperRef}
-      className="fixed right-4 top-4 sm:right-6 sm:top-6 z-40 flex flex-col items-end"
+      className="fixed right-[max(0.875rem,env(safe-area-inset-right))] top-[max(0.875rem,env(safe-area-inset-top))] sm:right-6 sm:top-6 z-40 flex flex-col items-end"
     >
       {/* Floating Zorbi Action Button */}
       <motion.button
@@ -77,9 +77,9 @@ export function FloatingActionMenu({
         aria-label={open ? 'Close Zorbi menu' : 'Open Zorbi menu'}
         aria-expanded={open}
         whileHover={{ scale: 1.05 }}
-        whileTap={{ scale: 0.94 }}
-        transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-        className="zorbi-fab-glow relative flex h-14 w-14 sm:h-[60px] sm:w-[60px] items-center justify-center rounded-2xl bg-white/95 backdrop-blur-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-offset-2"
+        whileTap={{ scale: 0.93 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 26, mass: 0.72 }}
+        className="zorbi-fab-glow relative flex h-12 w-12 sm:h-[58px] sm:w-[58px] items-center justify-center rounded-2xl bg-white/95 backdrop-blur-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-offset-2"
       >
         <AnimatePresence mode="wait" initial={false}>
           {open ? (
@@ -115,8 +115,8 @@ export function FloatingActionMenu({
             initial={{ opacity: 0, y: -12, scale: 0.92 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.94 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 28, mass: 0.7 }}
-            className="zorbi-glass-strong mt-3 w-56 origin-top-right rounded-2xl p-2"
+            transition={{ type: 'spring', stiffness: 320, damping: 28, mass: 0.78 }}
+            className="zorbi-glass-strong mt-2.5 sm:mt-3 w-[min(14.5rem,calc(100vw-2rem))] origin-top-right rounded-2xl p-2"
             role="menu"
           >
             {MENU_ITEMS.map((item, idx) => {
@@ -131,9 +131,9 @@ export function FloatingActionMenu({
                   animate={{ opacity: 1, x: 0 }}
                   transition={{
                     type: 'spring',
-                    stiffness: 380,
-                    damping: 26,
-                    delay: idx * 0.038,
+                    stiffness: 340,
+                    damping: 27,
+                    delay: idx * 0.032,
                   }}
                   whileHover={{ x: -2 }}
                   whileTap={{ scale: 0.97 }}

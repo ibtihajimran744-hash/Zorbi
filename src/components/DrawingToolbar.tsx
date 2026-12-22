@@ -92,8 +92,8 @@ export function DrawingToolbar({
           initial={{ opacity: 0, y: 24, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 20, scale: 0.96 }}
-          transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-          className="fixed bottom-4 sm:bottom-6 left-1/2 z-30 -translate-x-1/2 flex flex-col items-center gap-2 max-w-[calc(100vw-24px)]"
+          transition={{ type: 'spring', stiffness: 310, damping: 28, mass: 0.8 }}
+          className="fixed bottom-[max(0.875rem,env(safe-area-inset-bottom))] sm:bottom-6 left-1/2 z-30 -translate-x-1/2 flex flex-col items-center gap-2 max-w-[calc(100vw-20px)]"
         >
           {/* Secondary compact color & brush row */}
           <AnimatePresence>
@@ -102,8 +102,8 @@ export function DrawingToolbar({
                 initial={{ opacity: 0, y: 8, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 6, scale: 0.96 }}
-                transition={{ duration: 0.18 }}
-                className="zorbi-glass flex items-center gap-3 rounded-2xl px-3.5 py-2"
+                transition={{ type: 'spring', stiffness: 340, damping: 28 }}
+                className="zorbi-glass no-scrollbar flex items-center gap-2.5 sm:gap-3 overflow-x-auto rounded-2xl px-3 sm:px-3.5 py-2 max-w-[calc(100vw-20px)]"
               >
                 <div className="flex items-center gap-1.5">
                   {SWATCHES.map((swatch) => {
@@ -147,7 +147,7 @@ export function DrawingToolbar({
           </AnimatePresence>
 
           {/* Main compact floating dock */}
-          <div className="zorbi-glass-strong flex items-center gap-1 overflow-x-auto rounded-2xl p-1.5 max-w-[calc(100vw-24px)]">
+          <div className="zorbi-glass-strong no-scrollbar flex items-center gap-1 overflow-x-auto rounded-2xl p-1.5 max-w-[calc(100vw-20px)]">
             {PRIMARY_TOOLS.map((tool) => {
               const Icon = tool.icon;
               const isActive = activeTool === tool.id;
@@ -158,7 +158,7 @@ export function DrawingToolbar({
                   title={tool.label}
                   aria-label={tool.label}
                   onClick={() => onToolChange(tool.id)}
-                  className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 ${
+                  className={`relative flex h-10 w-10 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 ${
                     isActive
                       ? 'bg-blue-500 text-white shadow-sm'
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -181,7 +181,7 @@ export function DrawingToolbar({
                   title={tool.label}
                   aria-label={tool.label}
                   onClick={() => onToolChange(tool.id)}
-                  className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 ${
+                  className={`relative flex h-10 w-10 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 ${
                     isActive
                       ? 'bg-blue-500 text-white shadow-sm'
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'

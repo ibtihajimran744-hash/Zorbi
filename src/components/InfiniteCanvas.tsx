@@ -372,6 +372,11 @@ export function InfiniteCanvas({
 
     const handleTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
+        // Cancel any in-progress stroke/shape/drag so pinch-to-zoom never leaves stray marks
+        interactionRef.current = null;
+        setDraftStroke(null);
+        setDraftShape(null);
+
         const t1 = e.touches[0];
         const t2 = e.touches[1];
         const distance = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY) || 1;
@@ -442,6 +447,7 @@ export function InfiniteCanvas({
   const effectiveTool: ToolType = spacePressed ? 'hand' : activeTool;
 
   const handleCanvasPointerDown = (e: React.PointerEvent) => {
+    if (pinchRef.current) return;
     // Middle button always pans
     if (e.button === 1 || effectiveTool === 'hand') {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -540,6 +546,7 @@ export function InfiniteCanvas({
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
+    if (pinchRef.current) return;
     const act = interactionRef.current;
     if (!act) return;
 

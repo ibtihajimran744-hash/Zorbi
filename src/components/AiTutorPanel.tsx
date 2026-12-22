@@ -27,6 +27,7 @@ interface AiTutorPanelProps {
   mood: MascotMood;
   isLoading: boolean;
   apiConfigured: boolean | null;
+  audioConfigured?: boolean;
   messages: TutorMessage[];
   onSend: (prompt: string, options?: { includeCanvas?: boolean }) => void;
   onReviewCanvas: () => void;
@@ -58,6 +59,7 @@ export function AiTutorPanel({
   mood,
   isLoading,
   apiConfigured,
+  audioConfigured = false,
   messages,
   onSend,
   onReviewCanvas,
@@ -104,8 +106,12 @@ export function AiTutorPanel({
 
   useEffect(() => {
     if (open) {
-      const t = window.setTimeout(() => inputRef.current?.focus(), 320);
-      return () => window.clearTimeout(t);
+      // Avoid popping up the virtual keyboard unexpectedly on small touch screens
+      if (window.innerWidth >= 640) {
+        const t = window.setTimeout(() => inputRef.current?.focus(), 320);
+        return () => window.clearTimeout(t);
+      }
+      return;
     } else {
       // Ensure mic turns off when panel closes
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -210,7 +216,7 @@ export function AiTutorPanel({
         const err = await res.json().catch(() => ({}));
         if (err?.error === 'API_NOT_CONFIGURED') {
           setVoiceNote(
-            'Live audio transcription is off in Demo Mode. Please type your question or attach a live Gemini API key.'
+            'Live audio transcription is off. Please type your question or enable built-in browser speech.'
           );
         } else {
           setVoiceNote(
@@ -259,13 +265,13 @@ export function AiTutorPanel({
       return;
     }
 
-    // If API isn't configured, try browser SpeechRecognition directly
-    if (apiConfigured === false) {
+    // If live audio transcription isn't configured on the server, try browser SpeechRecognition directly
+    if (!audioConfigured) {
       startBrowserSpeechFallback();
       return;
     }
 
-    // Preferred path: MediaRecorder -> Gemini 3.5 Transcribe via /api/tutor/transcribe
+    // Preferred path: MediaRecorder -> /api/tutor/transcribe
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       startBrowserSpeechFallback();
       return;
@@ -351,24 +357,24 @@ export function AiTutorPanel({
     <AnimatePresence>
       {open && (
         <motion.aside
-          initial={{ opacity: 0, x: 96, scale: 0.96 }}
-          animate={{ opacity: 1, x: 0, scale: 1 }}
-          exit={{ opacity: 0, x: 88, scale: 0.96 }}
-          transition={{ type: 'spring', stiffness: 290, damping: 27, mass: 0.85 }}
+          initial={{ opacity: 0, y: 40, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 32, scale: 0.98 }}
+          transition={{ type: 'spring', stiffness: 280, damping: 28, mass: 0.85 }}
           aria-label="Zorbi AI Tutor"
-          className="fixed bottom-4 right-4 top-20 sm:bottom-6 sm:right-6 sm:top-24 z-30 flex w-[calc(100vw-32px)] max-w-[356px] flex-col pointer-events-none"
+          className="fixed bottom-0 left-0 right-0 max-h-[68dvh] sm:max-h-none sm:left-auto sm:bottom-6 sm:right-6 sm:top-24 z-30 flex sm:w-[356px] flex-col pointer-events-none"
         >
           {/* Expressive Mascot Companion floating beside the panel header */}
           <motion.div
-            initial={{ x: 40, scale: 0.7, opacity: 0 }}
-            animate={{ x: 0, scale: 1, opacity: 1 }}
-            exit={{ x: 30, scale: 0.7, opacity: 0 }}
-            transition={{ type: 'spring', stiffness: 320, damping: 24, delay: 0.08 }}
-            className="mb-2 flex items-center justify-between px-1 pointer-events-auto"
+            initial={{ y: 16, scale: 0.86, opacity: 0 }}
+            animate={{ y: 0, scale: 1, opacity: 1 }}
+            exit={{ y: 10, scale: 0.86, opacity: 0 }}
+            transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.05 }}
+            className="mb-1.5 sm:mb-2 flex items-center justify-between px-3 sm:px-1 pointer-events-auto"
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3">
               <div className="relative">
-                <ZorbiMascot size={62} mood={mood} float={true} trackCursor={true} />
+                <ZorbiMascot size={48} mood={mood} float={true} trackCursor={true} />
               </div>
               <div className="zorbi-glass rounded-2xl px-3.5 py-2">
                 <div className="flex items-center gap-2">
@@ -422,7 +428,11 @@ export function AiTutorPanel({
           </motion.div>
 
           {/* Compact conversational companion card */}
-          <div className="zorbi-glass-strong flex min-h-0 flex-1 flex-col rounded-3xl overflow-hidden pointer-events-auto">
+          <div className="zorbi-glass-strong flex min-h-0 flex-1 flex-col rounded-t-3xl sm:rounded-3xl overflow-hidden pointer-events-auto">
+            {/* Subtle bottom-sheet handle on mobile */}
+            <div className="flex justify-center pt-2 pb-1 sm:hidden">
+              <span className="h-1 w-9 rounded-full bg-slate-300/80" aria-hidden="true" />
+            </div>
             {apiConfigured === false && (
               <div className="border-b border-blue-100/80 bg-blue-50/70 px-4 py-2 text-[11.5px] text-blue-800 leading-snug">
                 Running in <strong className="font-semibold">Demo Mode</strong> — sample interactive lessons render directly on the canvas because no live API key is configured.
@@ -491,7 +501,7 @@ export function AiTutorPanel({
                       {msg.mode && (
                         <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
                           <span>
-                            {msg.mode === 'live' ? 'Live Gemini lesson' : 'Demo lesson'}
+                            {msg.mode === 'live' ? 'Live AI lesson' : 'Demo lesson'}
                             {msg.addedCount ? ` · ${msg.addedCount} steps` : ''}
                           </span>
                           <button
@@ -615,7 +625,7 @@ export function AiTutorPanel({
             {/* Input composer */}
             <form
               onSubmit={handleSubmit}
-              className="border-t border-slate-200/70 bg-white/85 p-3"
+              className="border-t border-slate-200/70 bg-white/85 px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-3"
             >
               <div className="flex items-end gap-1.5 rounded-2xl border border-slate-200/90 bg-slate-50/60 p-1.5 focus-within:border-blue-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/15 transition-all">
                 <button
