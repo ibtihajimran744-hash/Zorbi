@@ -250,7 +250,7 @@ export function captureCanvasForTutor(items: CanvasItem[]): {
     ctx.restore();
 
     return {
-      snapshotDataUrl: canvas.toDataURL('image/png'),
+      snapshotDataUrl: canvas.toDataURL('image/jpeg', 0.82),
       summary,
       stats: {
         strokes: strokes.length,

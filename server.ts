@@ -98,6 +98,7 @@ async function requestOpenRouterCompletion(
   const referer = process.env.APP_URL?.trim() || 'http://localhost:3000';
   return fetch(OPENROUTER_ENDPOINT, {
     method: 'POST',
+    signal: AbortSignal.timeout(30000),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -107,7 +108,7 @@ async function requestOpenRouterCompletion(
     body: JSON.stringify({
       model,
       temperature: 0.4,
-      max_tokens: 2200,
+      max_tokens: 3000,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },
@@ -346,9 +347,15 @@ async function startServer() {
         errObj?.status && errObj.status >= 400 && errObj.status < 600
           ? errObj.status
           : 500;
+      const detail = typeof errObj?.message === 'string' && errObj.message.trim()
+        ? errObj.message.trim().slice(0, 180)
+        : '';
       res.status(status).json({
         error: 'UPSTREAM_ERROR',
-        message: 'Unable to generate a live lesson right now. Check your OpenRouter API key configuration or try again in a moment.',
+        status,
+        message: detail
+          ? `AI request failed (${status}): ${detail}`
+          : `Unable to generate a live lesson right now (error ${status}). Please try again in a moment.`,
       });
     }
   });
@@ -539,6 +546,20 @@ async function startServer() {
         message: 'Could not generate voice narration right now.',
       });
     }
+  });
+
+  // Always return clean JSON for API body-parser or unexpected /api/* errors (prevents HTML 413/400 pages)
+  app.use((err: { type?: string; status?: number; message?: string }, req: Request, res: Response, next: express.NextFunction) => {
+    if (!req.path.startsWith('/api')) {
+      next(err);
+      return;
+    }
+    const status = err?.status && err.status >= 400 && err.status < 600 ? err.status : 500;
+    const message =
+      err?.type === 'entity.too.large' || status === 413
+        ? 'That file or canvas image is too large to send. Try a smaller image.'
+        : err?.message || `Server error (${status}).`;
+    res.status(status).json({ error: 'API_ERROR', status, message });
   });
 
   if (!isProduction) {

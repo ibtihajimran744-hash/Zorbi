@@ -687,7 +687,7 @@ export default function App() {
 
       let lesson: LessonPlanResponse;
       try {
-        const res = await fetch('/api/tutor', {
+        let res = await fetch('/api/tutor', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -698,6 +698,22 @@ export default function App() {
             canvasSummary,
           }),
         });
+
+        // Auto-retry once on transient proxy/gateway hiccups
+        if (!res.ok && (res.status === 502 || res.status === 503 || res.status === 504)) {
+          await new Promise((r) => window.setTimeout(r, 700));
+          res = await fetch('/api/tutor', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              prompt: trimmed,
+              history: messages.slice(-6).map((m) => ({ role: m.role, text: m.text })),
+              attachment: currentAttachment,
+              canvasSnapshot,
+              canvasSummary,
+            }),
+          });
+        }
 
         if (res.ok) {
           lesson = await res.json();
@@ -717,22 +733,25 @@ export default function App() {
                 role: 'zorbi',
                 text:
                   errData?.message ||
-                  'I ran into a hiccup reaching the AI service. Please try again in a moment.',
+                  `The AI service returned an error (HTTP ${res.status}). Please try again in a moment.`,
                 timestamp: Date.now(),
               },
             ]);
             return;
           }
         }
-      } catch {
+      } catch (err) {
         setMood('encouraging');
         setTutorLoading(false);
+        const detail = err instanceof Error ? err.message : '';
         setMessages((prev) => [
           ...prev,
           {
             id: `msg-e-${Date.now()}`,
             role: 'zorbi',
-            text: 'Could not reach the tutor server just now. Please try sending your question again.',
+            text: detail
+              ? `Could not reach the tutor server (${detail}). Please try sending your question again.`
+              : 'Could not reach the tutor server just now. Please try sending your question again.',
             timestamp: Date.now(),
           },
         ]);
@@ -766,7 +785,7 @@ export default function App() {
 
     let lesson: LessonPlanResponse;
     try {
-      const res = await fetch('/api/tutor', {
+      let res = await fetch('/api/tutor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -777,6 +796,21 @@ export default function App() {
           canvasSummary: cap.summary,
         }),
       });
+
+      if (!res.ok && (res.status === 502 || res.status === 503 || res.status === 504)) {
+        await new Promise((r) => window.setTimeout(r, 700));
+        res = await fetch('/api/tutor', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt:
+              'Carefully review my current canvas drawings, shapes, sticky notes, and text. Praise what is clear, spot any mistakes or missing pieces, and draw a helpful feedback & next-steps lesson right on my canvas.',
+            history: messages.slice(-6).map((m) => ({ role: m.role, text: m.text })),
+            canvasSnapshot: cap.snapshotDataUrl,
+            canvasSummary: cap.summary,
+          }),
+        });
+      }
 
       if (res.ok) {
         lesson = await res.json();
@@ -796,22 +830,25 @@ export default function App() {
               role: 'zorbi',
               text:
                 errData?.message ||
-                'Could not review your canvas right now. Please try again.',
+                `Could not review your canvas right now (HTTP ${res.status}). Please try again.`,
               timestamp: Date.now(),
             },
           ]);
           return;
         }
       }
-    } catch {
+    } catch (err) {
       setMood('encouraging');
       setTutorLoading(false);
+      const detail = err instanceof Error ? err.message : '';
       setMessages((prev) => [
         ...prev,
         {
           id: `msg-e-${Date.now()}`,
           role: 'zorbi',
-          text: 'Could not reach the tutor server to review your canvas right now. Please try again.',
+          text: detail
+            ? `Could not reach the tutor server (${detail}). Please try again.`
+            : 'Could not reach the tutor server to review your canvas right now. Please try again.',
           timestamp: Date.now(),
         },
       ]);
