@@ -286,26 +286,35 @@ export default function App() {
   }, [items, messages, gridStyle, camera, activeBoardId]);
 
   // Check whether live OpenRouter AI (and optional neural audio) are configured on the server
-  useEffect(() => {
-    let active = true;
-    fetch('/api/tutor/status')
-      .then((res) => res.json())
-      .then((data) => {
-        if (active) {
-          setApiConfigured(Boolean(data?.configured));
-          setAudioConfigured(Boolean(data?.audioConfigured));
+  const checkTutorStatus = useCallback(async (retries = 2) => {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const res = await fetch('/api/tutor/status', { cache: 'no-store' });
+        if (!res.ok) {
+          throw new Error(`Status ${res.status}`);
         }
-      })
-      .catch(() => {
-        if (active) {
-          setApiConfigured(false);
-          setAudioConfigured(false);
+        const data = await res.json();
+        setApiConfigured(Boolean(data?.configured));
+        setAudioConfigured(Boolean(data?.audioConfigured));
+        return;
+      } catch {
+        if (attempt < retries) {
+          await new Promise((r) => window.setTimeout(r, 800 * (attempt + 1)));
         }
-      });
-    return () => {
-      active = false;
-    };
+      }
+    }
   }, []);
+
+  useEffect(() => {
+    void checkTutorStatus();
+  }, [checkTutorStatus]);
+
+  // Re-verify live AI status whenever the tutor opens if not already confirmed live
+  useEffect(() => {
+    if (tutorOpen && apiConfigured !== true) {
+      void checkTutorStatus(1);
+    }
+  }, [tutorOpen, apiConfigured, checkTutorStatus]);
 
   // Cleanup audio & timers on unmount
   useEffect(() => {
@@ -716,8 +725,18 @@ export default function App() {
           }
         }
       } catch {
-        setApiConfigured(false);
-        lesson = buildDemoLesson(trimmed);
+        setMood('encouraging');
+        setTutorLoading(false);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `msg-e-${Date.now()}`,
+            role: 'zorbi',
+            text: 'Could not reach the tutor server just now. Please try sending your question again.',
+            timestamp: Date.now(),
+          },
+        ]);
+        return;
       }
 
       launchGuidedLesson(lesson);
@@ -785,8 +804,18 @@ export default function App() {
         }
       }
     } catch {
-      setApiConfigured(false);
-      lesson = buildCanvasReviewDemoLesson(cap.stats, cap.summary);
+      setMood('encouraging');
+      setTutorLoading(false);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-e-${Date.now()}`,
+          role: 'zorbi',
+          text: 'Could not reach the tutor server to review your canvas right now. Please try again.',
+          timestamp: Date.now(),
+        },
+      ]);
+      return;
     }
 
     launchGuidedLesson(lesson);

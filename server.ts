@@ -29,17 +29,44 @@ function hasConfiguredGeminiKey(): boolean {
   return Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
 }
 
+let cachedAudioGeminiClient: GoogleGenAI | null = null;
+let cachedAudioGeminiKey: string | null = null;
+
 function getAudioGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return null;
   }
-  // Audio transcription requires v1beta (SDK 3.0+ defaults to v1).
-  return new GoogleGenAI({
+  if (cachedAudioGeminiClient && cachedAudioGeminiKey === apiKey) {
+    return cachedAudioGeminiClient;
+  }
+  // Audio transcription and TTS require v1beta (SDK 3.0+ defaults to v1).
+  cachedAudioGeminiKey = apiKey;
+  cachedAudioGeminiClient = new GoogleGenAI({
     apiKey,
     apiVersion: 'v1beta',
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
+  return cachedAudioGeminiClient;
+}
+
+function detectAudioMimeFromBytes(buf: Buffer, fallbackMime: string): string {
+  if (buf.length >= 12) {
+    const ascii0_4 = buf.subarray(0, 4).toString('ascii');
+    const ascii4_8 = buf.subarray(4, 8).toString('ascii');
+    const ascii8_12 = buf.subarray(8, 12).toString('ascii');
+    if (ascii0_4 === 'RIFF' && ascii8_12 === 'WAVE') return 'audio/wav';
+    if (ascii0_4 === 'OggS') return 'audio/ogg';
+    if (ascii0_4 === 'fLaC') return 'audio/flac';
+    if (ascii4_8 === 'ftyp') return 'audio/mp4';
+    if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+      return 'audio/webm';
+    }
+    if (ascii0_4.startsWith('ID3') || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) {
+      return 'audio/mp3';
+    }
+  }
+  return fallbackMime;
 }
 
 function extractJsonObject(raw: string): Record<string, unknown> {
@@ -367,11 +394,24 @@ async function startServer() {
 
   app.post('/api/tutor/transcribe', async (req: Request, res: Response) => {
     try {
-      const audioData = typeof req.body?.data === 'string' ? req.body.data.trim() : '';
-      const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim() : 'audio/webm';
+      const rawDataInput = typeof req.body?.data === 'string' ? req.body.data.trim() : '';
+      const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim() : 'audio/wav';
+
+      // Strip accidental data URL prefix if client sends one
+      const dataUrlMatch = rawDataInput.match(/^data:([^;]+);base64,(.+)$/s);
+      const audioData = (dataUrlMatch ? dataUrlMatch[2] : rawDataInput).replace(/\s+/g, '');
 
       if (!audioData) {
         res.status(400).json({ error: 'AUDIO_REQUIRED', message: 'No audio recording was received.' });
+        return;
+      }
+
+      const audioBuffer = Buffer.from(audioData, 'base64');
+      if (audioBuffer.length < 200) {
+        res.status(400).json({
+          error: 'AUDIO_TOO_SHORT',
+          message: 'That recording was too short or empty. Please hold the mic on briefly while speaking.',
+        });
         return;
       }
 
@@ -385,25 +425,27 @@ async function startServer() {
       }
 
       // Strip codecs parameter (e.g., "audio/webm;codecs=opus" -> "audio/webm")
-      const mimeType = rawMime.split(';')[0].trim() || 'audio/webm';
+      const headerMime = (dataUrlMatch ? dataUrlMatch[1] : rawMime).split(';')[0].trim().toLowerCase() || 'audio/wav';
       const allowedAudio = [
         'audio/webm',
         'audio/mp4',
         'audio/ogg',
         'audio/wav',
+        'audio/flac',
         'audio/mp3',
         'audio/mpeg',
         'audio/aac',
         'audio/x-m4a',
       ];
-      const safeMime = allowedAudio.includes(mimeType) ? mimeType : 'audio/webm';
+      const normalizedFallback = allowedAudio.includes(headerMime) ? headerMime : 'audio/wav';
+      const safeMime = detectAudioMimeFromBytes(audioBuffer, normalizedFallback);
 
       const interaction = await audioClient.interactions.create({
         model: 'gemini-3.5-transcribe',
         input: [
           {
             type: 'audio',
-            data: audioData,
+            data: audioBuffer.toString('base64'),
             mime_type: safeMime,
           },
           {
@@ -419,9 +461,18 @@ async function startServer() {
     } catch (error: unknown) {
       const errObj = error as { status?: number; message?: string };
       console.error('Zorbi /api/tutor/transcribe error:', errObj?.message || error);
-      res.status(errObj?.status && errObj.status >= 400 && errObj.status < 600 ? errObj.status : 500).json({
-        error: 'TRANSCRIBE_ERROR',
-        message: 'Could not transcribe audio right now. Please try again or type your question.',
+      const status =
+        errObj?.status && errObj.status >= 400 && errObj.status < 600
+          ? errObj.status
+          : 500;
+      const isBadMedia =
+        status === 400 &&
+        /empty|corrupt|malformed|media|audio|invalid/i.test(String(errObj?.message || ''));
+      res.status(status).json({
+        error: isBadMedia ? 'INVALID_AUDIO' : 'TRANSCRIBE_ERROR',
+        message: isBadMedia
+          ? 'That recording came through empty or unclear. Please try speaking again.'
+          : 'Could not transcribe audio right now. Please try again or type your question.',
       });
     }
   });

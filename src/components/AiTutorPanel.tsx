@@ -86,6 +86,94 @@ export function AiTutorPanel({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
+  const cancelRecordingRef = useRef(false);
+
+  const encodeWavFromBuffer = (audioBuffer: AudioBuffer): Blob => {
+    const targetRate = 16000;
+    const channelCount = audioBuffer.numberOfChannels;
+    const sourceRate = audioBuffer.sampleRate;
+    const sourceLength = audioBuffer.length;
+
+    // Mix down to mono
+    const mono = new Float32Array(sourceLength);
+    for (let ch = 0; ch < channelCount; ch++) {
+      const data = audioBuffer.getChannelData(ch);
+      for (let i = 0; i < sourceLength; i++) {
+        mono[i] += data[i] / channelCount;
+      }
+    }
+
+    // Resample linearly to 16kHz for compact, universally supported WAV
+    const outLength = Math.max(1, Math.round((sourceLength * targetRate) / sourceRate));
+    const samples = new Int16Array(outLength);
+    const ratio = sourceRate / targetRate;
+    for (let i = 0; i < outLength; i++) {
+      const pos = i * ratio;
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const s0 = mono[idx] ?? 0;
+      const s1 = mono[Math.min(idx + 1, sourceLength - 1)] ?? s0;
+      const sample = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+      samples[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+    }
+
+    const wavBuffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(wavBuffer);
+    const writeStr = (offset: number, str: string) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true); // Linear PCM
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true); // Byte rate
+    view.setUint16(32, 2, true); // Block align
+    view.setUint16(34, 16, true); // Bits per sample
+    writeStr(36, 'data');
+    view.setUint32(40, samples.length * 2, true);
+
+    let offset = 44;
+    for (let i = 0; i < samples.length; i++, offset += 2) {
+      view.setInt16(offset, samples[i], true);
+    }
+
+    return new Blob([wavBuffer], { type: 'audio/wav' });
+  };
+
+  const convertBlobToWav = async (
+    blob: Blob
+  ): Promise<{ wavBlob: Blob; durationSec: number } | null> => {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+
+    const ctx = new AudioCtx();
+    try {
+      const arrayBuf = await blob.arrayBuffer();
+      if (arrayBuf.byteLength < 100) return null;
+      const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+      return {
+        wavBlob: encodeWavFromBuffer(decoded),
+        durationSec: decoded.duration,
+      };
+    } catch {
+      return null;
+    } finally {
+      try {
+        await ctx.close();
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   const stopTracks = () => {
     if (mediaStreamRef.current) {
@@ -113,8 +201,9 @@ export function AiTutorPanel({
       }
       return;
     } else {
-      // Ensure mic turns off when panel closes
+      // Ensure mic turns off and discards partial audio when panel closes
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        cancelRecordingRef.current = true;
         mediaRecorderRef.current.stop();
       }
       if (recognitionRef.current) {
@@ -191,10 +280,25 @@ export function AiTutorPanel({
     }
   };
 
-  const transcribeAudioBlob = async (blob: Blob, mimeType: string) => {
+  const transcribeAudioBlob = async (rawBlob: Blob, rawMimeType: string) => {
     setTranscribing(true);
     onMoodChange('thinking');
     try {
+      // Transcode to standard 16kHz mono PCM WAV so every browser/device sends pristine audio
+      const converted = await convertBlobToWav(rawBlob);
+      if (converted && converted.durationSec < 0.25) {
+        setVoiceNote('Recording was too short. Hold the mic on for at least a moment while speaking.');
+        return;
+      }
+
+      const uploadBlob = converted ? converted.wavBlob : rawBlob;
+      const uploadMime = converted ? 'audio/wav' : rawMimeType.split(';')[0].trim() || 'audio/webm';
+
+      if (uploadBlob.size < 256) {
+        setVoiceNote('No audio was captured. Please check your microphone and try again.');
+        return;
+      }
+
       const base64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onloadend = () => {
@@ -203,13 +307,18 @@ export function AiTutorPanel({
           resolve(comma >= 0 ? result.slice(comma + 1) : result);
         };
         reader.onerror = () => reject(new Error('Failed to read audio'));
-        reader.readAsDataURL(blob);
+        reader.readAsDataURL(uploadBlob);
       });
+
+      if (!base64 || base64.length < 200) {
+        setVoiceNote('No audio was captured. Please try speaking again.');
+        return;
+      }
 
       const res = await fetch('/api/tutor/transcribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: base64, mimeType }),
+        body: JSON.stringify({ data: base64, mimeType: uploadMime }),
       });
 
       if (!res.ok) {
@@ -294,17 +403,25 @@ export function AiTutorPanel({
         : new MediaRecorder(stream);
 
       audioChunksRef.current = [];
+      cancelRecordingRef.current = false;
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
           audioChunksRef.current.push(ev.data);
         }
       };
       recorder.onstop = () => {
+        const wasCancelled = cancelRecordingRef.current;
+        cancelRecordingRef.current = false;
         const mimeType = recorder.mimeType || chosenType || 'audio/webm';
         const blob = new Blob(audioChunksRef.current, { type: mimeType });
+        audioChunksRef.current = [];
         stopTracks();
         setListening(false);
         setRecordSeconds(0);
+        if (wasCancelled) {
+          onMoodChange('idle');
+          return;
+        }
         if (blob.size < 400) {
           setVoiceNote('Recording was too short. Tap the mic and speak clearly.');
           onMoodChange('idle');
@@ -314,7 +431,7 @@ export function AiTutorPanel({
       };
 
       mediaRecorderRef.current = recorder;
-      recorder.start();
+      recorder.start(250);
       setRecordSeconds(0);
       setListening(true);
       onMoodChange('listening');
